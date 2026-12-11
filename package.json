@@ -1,0 +1,38 @@
+{
+  "name": "tiebas",
+  "version": "1.0.0",
+  "description": "百度贴吧自动签到 GitHub Actions 脚本（多 BDUSS 账号版，基于 chiupam/tieba）",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/index.js",
+    "test": "npm run build && node dist/local-test.js",
+    "dev": "ts-node src/index.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaizib/tiebas.git"
+  },
+  "keywords": [
+    "github-actions",
+    "automation",
+    "baidu-tieba",
+    "tieba",
+    "sign-in"
+  ],
+  "author": "chiupam (original), chaizib (multi-account fork)",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/chaizib/tiebas/issues"
+  },
+  "homepage": "https://github.com/chaizib/tiebas#readme",
+  "dependencies": {
+    "axios": "^1.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "dotenv": "^16.4.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.2"
+  }
+}

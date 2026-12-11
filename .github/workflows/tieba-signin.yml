@@ -1,0 +1,95 @@
+name: 百度贴吧自动签到
+
+on:
+  # 多时间点 + 全部避开整点/半点：GitHub cron 是尽力而为调度，
+  # 高负载会延迟数小时甚至丢任务；铺 6 个点、彼此错开，任一成功即可签到。
+  # 签到脚本幂等，重复运行不会重复签到。分钟数刻意用零散值降低撞上负载高峰的概率。
+  schedule:
+    - cron: '13 21 * * *'  # 北京时间 05:13
+    - cron: '37 0 * * *'   # 北京时间 08:37
+    - cron: '43 4 * * *'   # 北京时间 12:43（覆盖原 12:00 点）
+    - cron: '11 8 * * *'   # 北京时间 16:11
+    - cron: '23 12 * * *'  # 北京时间 20:23
+    - cron: '47 16 * * *'  # 北京时间 00:47
+  workflow_dispatch:     # 支持手动触发
+
+jobs:
+  signin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15   # 设置超时限制
+
+    env:
+      TZ: Asia/Shanghai  # 设置时区为中国标准时间
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Node.js 环境
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 运行签到脚本
+        id: signin
+        env:
+          # 基础配置
+          BDUSS: ${{ secrets.BDUSS }}
+          BATCH_SIZE: ${{ secrets.BATCH_SIZE || '5' }}
+          BATCH_INTERVAL: ${{ secrets.BATCH_INTERVAL || '1000' }}
+
+          # 重试配置
+          MAX_RETRIES: ${{ secrets.MAX_RETRIES || '3' }}
+          RETRY_INTERVAL: ${{ secrets.RETRY_INTERVAL || '5000' }}
+
+          # 通知相关环境变量（失败必推送，不再依赖 ENABLE_NOTIFY）
+          ENABLE_NOTIFY: ${{ secrets.ENABLE_NOTIFY || 'true' }}
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          WECOM_KEY: ${{ secrets.WECOM_KEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+        run: node dist/index.js
+
+      - name: 输出结果标记
+        if: always()
+        run: |
+          echo "当前时间: $(date "+%Y/%m/%d %H:%M:%S")"
+          echo "工作流执行状态: ${{ job.status }}"
+
+      # 兜底：当脚本压根没跑起来（npm ci 失败 / node 崩溃 / 超时 / 被取消）时，
+      # 上面的脚本内通知无法执行，这里在 Action 层补发一条失败通知。
+      # 若脚本内已发过通知（notify_sent=true），则不重复推送。
+      - name: Action 失败兜底通知
+        if: failure() && steps.signin.outputs.notify_sent != 'true'
+        env:
+          SERVERCHAN_KEY: ${{ secrets.SERVERCHAN_KEY }}
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          WECOM_KEY: ${{ secrets.WECOM_KEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node -e '
+          const { sendNotification } = require("./dist/notify.js");
+          const msg = "❌ GitHub Action 执行失败!\n\n" +
+            "仓库: " + process.env.GITHUB_REPOSITORY + "\n" +
+            "工作流: " + process.env.GITHUB_WORKFLOW + "\n" +
+            "状态: " + process.env.JOB_STATUS + "\n" +
+            "时间: " + new Date().toISOString() + "\n\n" +
+            "说明: 脚本未能正常执行到通知步骤，可能原因：依赖安装失败、脚本崩溃、超时或被取消。\n" +
+            "日志: " + process.env.RUN_URL;
+          sendNotification(msg).then(sent => {
+            if (!sent) console.error("⚠️ 兜底通知未发出：请检查是否配置了通知渠道 Secret");
+          }).catch(e => { console.error("❌ 兜底通知发送失败: " + e.message); process.exitCode = 1; });
+          '
